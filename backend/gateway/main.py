@@ -1,14 +1,14 @@
-import os 
+import os
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, Response, HTTPException
+from fastapi import FastAPI, Request, Response, HTTPException, Depends, Cookie
 from fastapi.middleware.cors import CORSMiddleware
+from gateway.middleware import protect
 
 load_dotenv()
 
 app = FastAPI(title="Cortex AI - API Gateway")
 
-# Allow frontend to send cookies (withCredentials: true)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[os.getenv("FRONTEND_URL", "http://localhost:5173")],
@@ -17,7 +17,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Registry of internal microservices
 SERVICE_MAP = {
     "auth": os.getenv("AUTH_SERVICE_URL", "http://localhost:8001"),
 }
@@ -26,19 +25,35 @@ SERVICE_MAP = {
 async def gateway_root():
     return {"message": "Hello from Gateway", "port": os.getenv("GATEWAY_PORT", 8000)}
 
-# Dynamic Reverse Proxy: /api/{service}/{path} -> http://localhost:800X/{path}
+# Protected route: fetches current logged-in user directly from Redis
+@app.get("/api/me")
+async def get_current_user(current_user: dict = Depends(protect)):
+    return {"user": current_user}
+
+# Dynamic Reverse Proxy
 @app.api_route("/api/{service}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
 @app.api_route("/api/{service}/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
-async def reverse_proxy(service: str, request: Request, path: str = ""):
+async def reverse_proxy(
+    service: str,
+    request: Request,
+    path: str = "",
+    session_id: str | None = Cookie(default=None),
+):
     if service not in SERVICE_MAP:
         raise HTTPException(status_code=404, detail=f"Service '{service}' not found")
 
-    target_base = SERVICE_MAP[service]
-    target_url = f"{target_base}/{path}" if path else f"{target_base}/"
-
-    # Copy headers and remove 'host' so the target service accepts the request cleanly
     headers = dict(request.headers)
     headers.pop("host", None)
+
+    # Public routes (login/logout) bypass protect; all other routes require valid Redis session
+    is_public = service == "auth" and path in ("login", "logout", "")
+    if not is_public:
+        current_user = await protect(session_id)
+        # Forward internal user_id to downstream services (Chat, Agent, Billing)
+        headers["X-User-Id"] = current_user["user_id"]
+
+    target_base = SERVICE_MAP[service]
+    target_url = f"{target_base}/{path}" if path else f"{target_base}/"
     body = await request.body()
 
     async with httpx.AsyncClient(timeout=60.0) as client:
@@ -50,7 +65,6 @@ async def reverse_proxy(service: str, request: Request, path: str = ""):
             headers=headers,
         )
 
-    # Return the exact response, status code, and cookies from the microservice back to the user
     response = Response(
         content=upstream_response.content,
         status_code=upstream_response.status_code,
