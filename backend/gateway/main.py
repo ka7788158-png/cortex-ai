@@ -19,6 +19,7 @@ app.add_middleware(
 
 SERVICE_MAP = {
     "auth": os.getenv("AUTH_SERVICE_URL", "http://localhost:8001"),
+    "chat": os.getenv("CHAT_SERVICE_URL", "http://localhost:8002"),
 }
 
 @app.get("/")
