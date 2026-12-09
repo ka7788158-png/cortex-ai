@@ -1,33 +1,24 @@
 import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import api from "./config/axios";
-import { setUser, clearUser } from "./redux/slices/authSlice";
+import { fetchCurrentUser } from "./redux/slices/authSlice";
 import Login from "./pages/Login";
-import Home from "./pages/Home";
+import Workspace from "./pages/Workspace";
 
 export default function App() {
-  const { user, loading } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
+  const { user, loading } = useSelector((state) => state.auth);
 
   useEffect(() => {
-    const fetchCurrentUser = async () => {
-      try {
-        const res = await api.get("/me");
-        dispatch(setUser(res.data.user));
-      } catch {
-        dispatch(clearUser());
-      }
-    };
-    fetchCurrentUser();
+    dispatch(fetchCurrentUser());
   }, [dispatch]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-zinc-400 text-sm">
-        Loading Cortex AI...
+      <div className="min-h-screen bg-zinc-950 text-zinc-400 flex items-center justify-center text-sm">
+        Initializing Cortex AI...
       </div>
     );
   }
 
-  return user ? <Home /> : <Login />;
+  return user ? <Workspace /> : <Login />;
 }
